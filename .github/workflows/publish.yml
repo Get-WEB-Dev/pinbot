@@ -25,4 +25,3 @@ jobs:
           PINTEREST_APP_SECRET: ${{ secrets.PINTEREST_APP_SECRET }}
           PINTEREST_BOARD_ID: ${{ secrets.PINTEREST_BOARD_ID }}
           TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
-          PINTEREST_API: ${{ vars.PINTEREST_API }}
