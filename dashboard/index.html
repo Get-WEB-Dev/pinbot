@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinbot</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --mute:#6b7685; --brand:#e0457b; --ok:#1f9d63; --bad:#d64545; --line:#e3e7ec; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; }
+  h1 { font-size:18px; margin:0; color:var(--brand); }
+  nav { display:flex; gap:6px; flex-wrap:wrap; padding:10px 16px; }
+  nav button, .btn { border:1px solid var(--line); background:var(--card); padding:8px 12px; border-radius:8px; cursor:pointer; font-size:14px; }
+  nav button.active { background:var(--brand); color:#fff; border-color:var(--brand); }
+  main { padding:16px; max-width:1000px; margin:auto; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  .stat b { display:block; font-size:26px; }
+  .stat span { color:var(--mute); font-size:13px; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--bg); border:1px solid var(--line); margin-right:4px; }
+  .ok { background:var(--ok); color:#fff; border-color:var(--ok); }
+  .bad { background:var(--bad); color:#fff; border-color:var(--bad); }
+  input, textarea, select { width:100%; padding:9px; border:1px solid var(--line); border-radius:8px; font:inherit; margin:4px 0 10px; }
+  .empty { color:var(--mute); text-align:center; padding:30px 10px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  #login { max-width:360px; margin:60px auto; }
+  img.pin { width:100%; max-width:220px; border-radius:8px; }
+</style>
+</head>
+<body>
+<div id="login" class="card" style="display:none">
+  <h1>Pinbot sign in</h1><br>
+  <input id="email" type="email" placeholder="Email" autocomplete="username">
+  <input id="password" type="password" placeholder="Password" autocomplete="current-password">
+  <button class="btn" onclick="signIn()">Sign in</button>
+  <p id="loginErr" style="color:var(--bad)"></p>
+</div>
+
+<div id="app" style="display:none">
+  <header><h1>Pinbot</h1><button class="btn" onclick="signOut()">Sign out</button></header>
+  <nav id="nav"></nav>
+  <main id="view"></main>
+</div>
+
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const SUPABASE_URL = 'https://ksckirbfuayfmqzpjqtd.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_0j_yixL4ldZM1Xd5yfk5kg_hHx-nJ-b';
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const tabs = ['Overview','Content Queue','Topic Library','Published','Logs'];
+let current = 'Overview';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+window.signIn = async () => {
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value, password: $('password').value });
+  if (error) { $('loginErr').textContent = error.message; return; }
+  init();
+};
+window.signOut = async () => { await sb.auth.signOut(); location.reload(); };
+
+async function init() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { $('login').style.display = 'block'; $('app').style.display = 'none'; return; }
+  const { data: adminRow } = await sb.from('pinbot_admins').select('user_id').maybeSingle();
+  if (!adminRow) {
+    $('loginErr').textContent = 'This account is not an authorized administrator.';
+    await sb.auth.signOut(); $('login').style.display = 'block'; return;
+  }
+  $('login').style.display = 'none'; $('app').style.display = 'block';
+  render();
+}
+
+function renderNav() {
+  $('nav').innerHTML = tabs.map(t => `<button class="${t===current?'active':''}" data-t="${t}">${t}</button>`).join('');
+  $('nav').querySelectorAll('button').forEach(b => b.onclick = () => { current = b.dataset.t; render(); });
+}
+
+async function render() {
+  renderNav();
+  const v = $('view'); v.innerHTML = '<p class="empty">Loading…</p>';
+  if (current === 'Overview') return overview(v);
+  if (current === 'Content Queue') return queue(v);
+  if (current === 'Topic Library') return topics(v);
+  if (current === 'Published') return published(v);
+  if (current === 'Logs') return logs(v);
+}
+
+async function count(status) {
+  let q = sb.from('pins').select('*', { count:'exact', head:true });
+  if (status) q = q.eq('status', status);
+  const { count: c } = await q; return c ?? 0;
+}
+
+async function overview(v) {
+  const [total, pending, approved, scheduled, published, failed] = await Promise.all(
+    [null,'pending_review','approved','scheduled','published','failed'].map(count));
+  const s = (n,l) => `<div class="card stat"><b>${n}</b><span>${l}</span></div>`;
+  v.innerHTML = `<div class="grid">${s(total,'Total generated')}${s(pending,'Awaiting approval')}${s(approved,'Approved')}${s(scheduled,'Scheduled')}${s(published,'Published')}${s(failed,'Failed')}</div>
+  ${total===0?'<div class="card empty">No Pins yet. Add topics in Topic Library, then run the generation workflow.</div>':''}`;
+}
+
+async function queue(v) {
+  const { data, error } = await sb.from('pins').select('*').in('status',['pending_review','approved','scheduled','rejected','failed']).order('created_at',{ascending:false}).limit(50);
+  if (error) { v.innerHTML = `<p class="empty">${esc(error.message)}</p>`; return; }
+  if (!data.length) { v.innerHTML = '<div class="card empty">Nothing in the queue yet.</div>'; return; }
+  v.innerHTML = data.map(p => `
+    <div class="card">
+      ${p.image_url?`<img class="pin" src="${esc(p.image_url)}" alt="">`:''}
+      <h3>${esc(p.pin_title)}</h3>
+      <p>${esc(p.pin_description)}</p>
+      <span class="tag">${esc(p.status)}</span><span class="tag ${p.risk==='high'?'bad':''}">risk: ${esc(p.risk)}</span>
+      ${p.link?`<div><small>Source: <a href="${esc(p.link)}" target="_blank" rel="noopener">${esc(p.link)}</a></small></div>`:''}
+      ${p.error?`<div style="color:var(--bad)"><small>${esc(p.error)}</small></div>`:''}
+      <div class="row">
+        <button class="btn" onclick="editPin('${p.id}')">Edit</button>
+        <button class="btn ok" onclick="setStatus('${p.id}','approved')">Approve</button>
+        <button class="btn bad" onclick="setStatus('${p.id}','rejected')">Reject</button>
+      </div>
+    </div>`).join('');
+}
+
+window.setStatus = async (id, status) => {
+  const patch = { status };
+  if (status === 'approved') patch.approved_at = new Date().toISOString();
+  const { error } = await sb.from('pins').update(patch).eq('id', id);
+  if (error) alert(error.message); render();
+};
+
+window.editPin = async (id) => {
+  const { data: p } = await sb.from('pins').select('pin_title,pin_description').eq('id', id).single();
+  const t = prompt('Title', p.pin_title); if (t === null) return;
+  const d = prompt('Description', p.pin_description); if (d === null) return;
+  const { error } = await sb.from('pins').update({ pin_title:t, pin_description:d }).eq('id', id);
+  if (error) alert(error.message); render();
+};
+
+async function topics(v) {
+  const { data, error } = await sb.from('topics').select('*').order('created_at',{ascending:false}).limit(200);
+  if (error) { v.innerHTML = `<p class="empty">${esc(error.message)}</p>`; return; }
+  v.innerHTML = `
+    <div class="card"><h3>Add topic</h3>
+      <input id="t_title" placeholder="Topic title">
+      <select id="t_cat"><option>Newborn essentials</option><option>Baby hygiene</option><option>Feeding education</option><option>Parenting preparation</option><option>Postpartum organization</option><option>Baby routines</option><option>New-parent checklists</option></select>
+      <select id="t_risk"><option value="low">Low risk</option><option value="medium">Medium risk</option><option value="high">High risk</option></select>
+      <input id="t_sname" placeholder="Source name (e.g. NHS, WHO)">
+      <input id="t_surl" placeholder="Source URL (real page)">
+      <textarea id="t_exc" rows="3" placeholder="Your own research notes from the source"></textarea>
+      <button class="btn ok" onclick="addTopic()">Add topic</button></div>
+    ${data.length ? data.map(t => `<div class="card"><b>${esc(t.title)}</b><br>
+      <span class="tag">${esc(t.category)}</span><span class="tag">${esc(t.risk)}</span><span class="tag">${esc(t.status)}</span>
+      <div class="row"><button class="btn" onclick="toggleTopic('${t.id}','${t.status}')">${t.status==='active'?'Disable':'Enable'}</button></div></div>`).join('')
+      : '<div class="card empty">No topics yet. Add your first one above.</div>'}`;
+}
+
+window.addTopic = async () => {
+  const title = $('t_title').value.trim();
+  if (!title) return alert('Title required');
+  if (!$('t_surl').value.trim()) return alert('Add a real source URL');
+  const { error } = await sb.from('topics').insert({
+    title, category:$('t_cat').value, risk:$('t_risk').value,
+    source_name:$('t_sname').value, source_url:$('t_surl').value, excerpt:$('t_exc').value, status:'active'
+  });
+  if (error) alert(error.message); render();
+};
+window.toggleTopic = async (id, st) => {
+  await sb.from('topics').update({ status: st==='active'?'disabled':'active' }).eq('id', id); render();
+};
+
+async function published(v) {
+  const { data } = await sb.from('pins').select('*').eq('status','published').order('published_at',{ascending:false}).limit(50);
+  v.innerHTML = data?.length ? data.map(p => `<div class="card"><b>${esc(p.pin_title)}</b><br><small>${esc(p.published_at)}</small></div>`).join('')
+    : '<div class="card empty">No published Pins yet.</div>';
+}
+
+async function logs(v) {
+  const { data } = await sb.from('logs').select('*').order('created_at',{ascending:false}).limit(100);
+  v.innerHTML = data?.length ? data.map(l => `<div class="card"><span class="tag ${l.level==='error'?'bad':''}">${esc(l.level)}</span> ${esc(l.message)}<br><small>${esc(l.created_at)}</small></div>`).join('')
+    : '<div class="card empty">No automation history yet.</div>';
+}
+
+init();
+</script>
+</body>
+</html>
