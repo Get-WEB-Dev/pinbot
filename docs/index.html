@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinbot dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f6f7f8;color:#1c2b27}
+  header{background:#23403a;color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center}
+  main{max-width:1100px;margin:20px auto;padding:0 16px}
+  .login{max-width:320px;margin:80px auto;display:flex;flex-direction:column;gap:10px}
+  input,select,button{padding:10px;font-size:15px;border-radius:8px;border:1px solid #ccd}
+  button{cursor:pointer;background:#2a9d8f;color:#fff;border:0}
+  button.red{background:#c0392b} button.grey{background:#7a8a86}
+  .stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+  .stat{background:#fff;padding:10px 16px;border-radius:10px;box-shadow:0 1px 3px #0001}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+  .card{background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 1px 4px #0002}
+  .card img{width:100%;display:block}
+  .body{padding:12px;font-size:14px}
+  .badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:#e3e8e6}
+  .badge.high{background:#fde4e1} .badge.published{background:#dff3e8}
+  .badge.failed{background:#f5b7b1} .badge.pending{background:#fff3cd}
+  .row{display:flex;gap:6px;margin-top:8px}
+  table{width:100%;border-collapse:collapse;background:#fff;border-radius:10px;overflow:hidden;font-size:13px}
+  td,th{padding:8px;border-bottom:1px solid #eee;text-align:left}
+  .tabs{display:flex;gap:8px;margin-bottom:16px}
+  .err{color:#c0392b;font-size:12px;margin-top:6px}
+</style></head>
+<body>
+<div id="app"></div>
+<script>
+const SUPABASE_URL = "https://YOURPROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR_ANON_KEY";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const app = document.getElementById("app");
+let tab = "pins", filter = "all";
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function start() {
+  const { data } = await sb.auth.getSession();
+  data.session ? render() : loginView();
+}
+
+function loginView() {
+  app.innerHTML = `<div class="login"><h2>Pinbot</h2>
+    <input id="em" placeholder="Email" type="email">
+    <input id="pw" placeholder="Password" type="password">
+    <button id="go">Log in</button><div id="msg" class="err"></div></div>`;
+  document.getElementById("go").onclick = async () => {
+    const { error } = await sb.auth.signInWithPassword({
+      email: document.getElementById("em").value, password: document.getElementById("pw").value });
+    error ? document.getElementById("msg").textContent = error.message : render();
+  };
+}
+
+async function render() {
+  app.innerHTML = `<header><b>Pinbot dashboard</b><button class="grey" id="out">Log out</button></header>
+    <main><div class="tabs">
+      <button id="t-pins">Pins</button><button id="t-topics" class="grey">Topics</button>
+      <button id="t-logs" class="grey">Logs</button></div><div id="view">Loading...</div></main>`;
+  document.getElementById("out").onclick = async () => { await sb.auth.signOut(); loginView(); };
+  for (const t of ["pins", "topics", "logs"])
+    document.getElementById("t-" + t).onclick = () => { tab = t; render(); };
+  if (tab === "pins") await pinsView();
+  if (tab === "topics") await topicsView();
+  if (tab === "logs") await logsView();
+}
+
+async function pinsView() {
+  const { data: pins } = await sb.from("pins").select("*").order("id", { ascending: false }).limit(200);
+  const counts = {};
+  pins.forEach(p => counts[p.status] = (counts[p.status] || 0) + 1);
+  const shown = filter === "all" ? pins : pins.filter(p => p.status === filter);
+  const view = document.getElementById("view");
+  view.innerHTML = `
+    <div class="stats">${Object.entries(counts).map(([k, v]) => `<div class="stat"><b>${v}</b> ${esc(k)}</div>`).join("")}</div>
+    <select id="flt">${["all","pending","approved","publishing","published","rejected","failed"]
+      .map(s => `<option ${s === filter ? "selected" : ""}>${s}</option>`).join("")}</select>
+    <div class="grid" style="margin-top:14px">${shown.map(p => `
+      <div class="card"><img src="${esc(p.image_url)}" loading="lazy">
+        <div class="body">
+          <span class="badge ${esc(p.status)}">${esc(p.status)}</span>
+          <span class="badge ${esc(p.risk)}">${esc(p.risk)} risk</span>
+          <p><b>${esc(p.pin_title)}</b></p>
+          <p>${esc(p.pin_description)}</p>
+          ${p.error ? `<div class="err">${esc(p.error)}</div>` : ""}
+          <div class="row">
+            ${["pending","rejected","failed"].includes(p.status) ? `<button data-a="approved" data-id="${p.id}">Approve</button>` : ""}
+            ${["pending","approved"].includes(p.status) ? `<button class="red" data-a="rejected" data-id="${p.id}">Reject</button>` : ""}
+          </div></div></div>`).join("")}</div>`;
+  document.getElementById("flt").onchange = e => { filter = e.target.value; render(); };
+  view.querySelectorAll("button[data-a]").forEach(b => b.onclick = async () => {
+    await sb.from("pins").update({ status: b.dataset.a, error: null }).eq("id", b.dataset.id);
+    render();
+  });
+}
+
+async function topicsView() {
+  const { data } = await sb.from("topics").select("*").order("last_used", { ascending: true, nullsFirst: true });
+  document.getElementById("view").innerHTML = `<table>
+    <tr><th>ID</th><th>Risk</th><th>Template</th><th>Source</th><th>Last used</th></tr>
+    ${data.map(t => `<tr><td>${esc(t.id)}</td><td>${esc(t.risk)}</td><td>${esc(t.template)}</td>
+      <td><a href="${esc(t.source_url)}" target="_blank" rel="noopener">${esc(t.source_name)}</a></td>
+      <td>${esc(t.last_used ? new Date(t.last_used).toLocaleString() : "never")}</td></tr>`).join("")}</table>`;
+}
+
+async function logsView() {
+  const { data } = await sb.from("logs").select("*").order("id", { ascending: false }).limit(100);
+  document.getElementById("view").innerHTML = `<table>
+    <tr><th>Time</th><th>Level</th><th>Message</th></tr>
+    ${data.map(l => `<tr><td>${esc(new Date(l.created_at).toLocaleString())}</td>
+      <td>${esc(l.level)}</td><td>${esc(l.message)}</td></tr>`).join("")}</table>`;
+}
+
+start();
+</script></body></html>
