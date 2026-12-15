@@ -1,7 +1,7 @@
 name: generate
 on:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "0 6 * * *" # 06:00 UTC
   workflow_dispatch:
 jobs:
   run:
@@ -9,15 +9,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12", cache: pip }
+        with:
+          python-version: "3.12"
+          cache: pip
       - run: pip install -r requirements.txt && playwright install --with-deps chromium
       - run: python generate.py
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          BRAND_NAME: YourBrand
-          PIN_LINK_BASE: https://YOURNAME.github.io/blog
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+          BRAND_NAME: ${{ vars.BRAND_NAME }}
+          PIN_LINK_BASE: ${{ vars.PIN_LINK_BASE }}
+          PINS_PER_RUN: "3"
           AUTO_APPROVE_LOW: "false"
