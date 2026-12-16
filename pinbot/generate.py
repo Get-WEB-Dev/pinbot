@@ -25,7 +25,7 @@ def run():
     db.log("info", "Generation run started")
 
     topics = eligible_topics(sb)
-    if len(topics) < config.PINS_PER_RUN:
+    if len(topics) < 3:
         db.log("info", "Few topics available, running discovery")
         discovery.discover()
         topics = eligible_topics(sb)
