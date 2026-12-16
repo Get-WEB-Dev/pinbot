@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from . import config, db, ai, dupes, discovery, sources, verify
+from . import config, db, ai, dupes, discovery, sources, verify, images
 
 RISK_ORDER = ["low", "medium", "high"]
 
@@ -46,7 +46,7 @@ def run():
             source_text = sources.fetch_text(url)
             data = ai.generate(topic, existing)
         except Exception as e:
-            db.log("error", f"Generation failed for '{topic['title']}': {e}")
+            db.log("error", f"Generation failed for '{topic['title']}': {str(e)[:300]}")
             continue
 
         if dupes.is_duplicate(data["pin_title"], existing):
@@ -56,7 +56,7 @@ def run():
         try:
             check = verify.verify(data, source_text)
         except Exception as e:
-            db.log("error", f"Verification error for '{data['pin_title']}': {e}")
+            db.log("error", f"Verification error for '{data['pin_title']}': {str(e)[:300]}")
             continue
 
         risk = max([topic.get("risk", "low"), data["risk"]], key=RISK_ORDER.index)
@@ -68,7 +68,7 @@ def run():
         else:
             status, error = "pending_review", None
 
-        sb.table("pins").insert({
+        res = sb.table("pins").insert({
             "topic_id": topic["id"],
             "pin_title": data["pin_title"],
             "pin_description": data["pin_description"],
@@ -83,6 +83,18 @@ def run():
             "error": error,
             "approved_at": datetime.now(timezone.utc).isoformat() if status == "approved" else None,
         }).execute()
+        pin = res.data[0]
+
+        # Graphic (skipped for pins that failed the fact-check)
+        if status != "rejected":
+            try:
+                images.attach_image(sb, pin)
+            except Exception as e:
+                db.log("error", f"Graphic failed for '{data['pin_title']}': {str(e)[:300]}")
+                if status == "approved":   # never approve a pin without an image
+                    sb.table("pins").update({"status": "pending_review", "approved_at": None,
+                                             "error": "Graphic missing"}).eq("id", pin["id"]).execute()
+                    status = "pending_review"
 
         sb.table("topics").update({
             "last_used": datetime.now(timezone.utc).isoformat(),

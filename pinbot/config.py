@@ -17,3 +17,4 @@ PINS_PER_RUN = int(os.getenv("PINS_PER_RUN", "3"))
 TOPIC_COOLDOWN_DAYS = int(os.getenv("TOPIC_COOLDOWN_DAYS", "30"))
 AUTO_APPROVE_LOW_RISK = os.getenv("AUTO_APPROVE_LOW_RISK", "false").lower() == "true"
 GEMINI_MIN_GAP = float(os.getenv("GEMINI_MIN_GAP_SECONDS", "13"))
+BRAND_NAME = os.getenv("BRAND_NAME", "Little Steps")
